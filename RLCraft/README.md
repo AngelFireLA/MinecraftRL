@@ -26,6 +26,20 @@ second. HeadlessMC passes a separate identity, port, and world to each process.
 When `minecraftrl.world` is set, the mod opens the existing save from the main menu
 and reports an error if the save is missing.
 
+The save must be a void superflat world. If its `level.dat` is missing or
+truncated, the mod restores it from the newest complete `level.dat_new` or
+`level.dat_old` before loading. It refuses to load a save with none of those
+files, or with a generator that is not all air, and reports that as a
+`client_error`. Vanilla would instead rebuild the world description and
+generate grass terrain. The mod also checks the generator of the world the
+integrated server actually loaded, and sends `client_ready` only after that
+check passes.
+
+On exit, the JVM shutdown hook waits up to 20 seconds for the integrated
+server to finish its own save. Vanilla runs a second `stopServer()` on the
+hook thread instead, and the JVM can halt while the server thread is still
+renaming `level.dat`.
+
 ## TCP protocol
 
 Use the chat console to check the connection.

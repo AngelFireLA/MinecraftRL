@@ -88,7 +88,7 @@ public final class ClientEvents {
                 && minecraft.getIntegratedServer() != null
                 && minecraft.thePlayer != null
                 && minecraft.theWorld != null;
-        if (!worldReady) {
+        if (!worldReady || !automaticWorldLoader.isWorldAccepted()) {
             readyAnnounced = false;
             return;
         }
