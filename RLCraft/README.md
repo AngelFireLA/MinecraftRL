@@ -281,7 +281,8 @@ The training defaults are `lean-shared` and CPU. HeadlessMC uses event-driven
 waiting between synchronized actions. The `lean-shared` backend keeps one worker
 per instance with shared observation buffers. The workers avoid loading
 PyTorch and Stable-Baselines3. Other backends are `shared`, `batched`, and
-`subproc`. Pass `--device cuda` to select a GPU.
+`subproc`. See [Trainer acceleration](#trainer-acceleration) for the GPU
+update and the other trainer-side defaults.
 
 To check two instances, start the Python listener in the first terminal.
 
@@ -322,8 +323,45 @@ SB3 prints its rollout metrics and summarizes episodes every 20 episodes by
 default. The default `aim_break_tnt` output directory, `models/aim_break_tnt/`,
 contains `monitor.csv`, checkpoints every 10,000 steps, and `final_model.zip`.
 Ctrl+C saves `latest_model.zip`. For the structured-state MLP policies,
-`--device auto` resolves to CPU. The selected device is recorded in
-`run_metadata.json`.
+`--device auto` resolves to CPU. The selected device, update backend, and
+trainer placement are recorded in `run_metadata.json`.
+
+#### Trainer acceleration
+
+`train.py` trains with `FastPPO` (`python/fast_ppo.py`), a Stable-Baselines3
+PPO subclass with two default trainer-side changes and one opt-in placement
+option. Checkpoints remain ordinary SB3 PPO checkpoints, and each change has a
+flag that restores SB3's behavior. In 8-client Bed Defense V2 runs the GPU
+update took 200 ms instead of 727 ms per rollout and the policy call 1.74 ms
+instead of 2.38 ms per step; paired end-to-end gains ranged from +3% to +35%
+(median +15%) ([measurements](benchmarks/optimization_summary.md#trainer-acceleration-2026-12-01)).
+
+| Change | Default | Restore SB3 behavior |
+| --- | --- | --- |
+| PPO update replayed as CUDA graphs on the GPU | `--update-device auto` | `--update-device cpu` |
+| Rollout policy call without distribution objects | `--rollout-inference fast` | `--rollout-inference sb3` |
+| Trainer pinned to performance cores, raised priority | off: `--cpu-affinity none --process-priority normal` | (default) |
+
+- **GPU update.** The CPU policy stays the canonical copy. Each update uploads
+  the weights, Adam state, and rollout, then replays two captured graphs per
+  minibatch: forward and backward, then gradient clipping and fused Adam.
+  Results are copied back to the CPU. Minibatch order, advantage
+  normalization, value clipping, and `target_kl` early stopping follow SB3,
+  so callbacks that edit weights, Adam moments, or `ent_coef` between updates
+  keep working. `auto` falls back to SB3's update without CUDA or for
+  unsupported policies; `cuda` fails instead.
+- **Rollout policy call.** Categorical heads are sampled with the same
+  `torch.multinomial` calls as `torch.distributions.Categorical`. Actions,
+  values, and log-probabilities are bit-identical to SB3 for the same seed.
+- **Placement (opt-in).** `--cpu-affinity auto` reads each core's efficiency
+  class and pins only the trainer process, after its workers start, to the
+  fastest class; it also accepts lists such as `0-1`. Workers and Minecraft
+  clients can still use every core. Under a full training load this slowed
+  training: the trainer shared hyper-threaded cores with Minecraft threads.
+  It stays available for other machines and workloads.
+
+`tests/test_fast_ppo.py` trains SB3 PPO and `FastPPO` side by side from the
+same seed and checks that the weights, Adam state, and logged losses match.
 
 Evaluate the final policy or pass a checkpoint explicitly.
 

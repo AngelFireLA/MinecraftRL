@@ -35,4 +35,20 @@ def get_algorithm_class(name: str) -> type[Any]:
         raise ValueError(f"unsupported SB3 algorithm: {name!r}") from error
 
 
-__all__ = ["checkpoint_custom_objects", "get_algorithm_class"]
+def get_training_algorithm_class(name: str) -> type[Any]:
+    """Trainer-side class: SB3 semantics with the measured rollout/update speedups.
+
+    Checkpoints remain ordinary SB3 checkpoints, so evaluation and older tools
+    keep loading them with :func:`get_algorithm_class`.
+    """
+    get_algorithm_class(name)
+    from fast_ppo import FastPPO
+
+    return {"ppo": FastPPO}[name.lower()]
+
+
+__all__ = [
+    "checkpoint_custom_objects",
+    "get_algorithm_class",
+    "get_training_algorithm_class",
+]

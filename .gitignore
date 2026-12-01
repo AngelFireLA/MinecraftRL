@@ -40,6 +40,7 @@ runs/
 !/RLCraft/benchmarks/optimization_scale/results.json
 !/RLCraft/benchmarks/optimization_screen_v2/results.json
 !/RLCraft/benchmarks/optimization_sustained/results.json
+!/RLCraft/benchmarks/trainer_acceleration/results.json
 
 # Template automation applies only to uninitialized Forge template repos.
 /RLCraft/.github/

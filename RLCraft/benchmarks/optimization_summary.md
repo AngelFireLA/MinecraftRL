@@ -186,6 +186,73 @@ phase diagnostics; normal runs still write warmed `throughput.json` in the model
 output directory. `--vec-env shared`, `--device cuda`, and
 `-IdleWaitMode off` remain available as explicit alternatives.
 
+## Trainer acceleration (2026-12-01)
+
+`FastPPO` (`python/fast_ppo.py`) changes two trainer-side costs without
+changing the PPO math:
+
+- **GPU update.** The PPO epochs run as two captured CUDA graphs per minibatch
+  (forward and backward; clipping and fused Adam). The CPU policy and Adam
+  state stay canonical and are copied to and from the GPU around each update.
+  `tests/test_fast_ppo.py` trains SB3 and `FastPPO` side by side and checks
+  that weights, Adam moments, early stopping, and logged losses agree, within
+  about 1e-7 after one update.
+- **Rollout policy call.** Categorical heads are sampled without
+  `torch.distributions` objects, using the same `multinomial` calls. Actions,
+  values, and log-probabilities are bit-identical to SB3.
+
+Setup: `bed_defense_break_v2`, 8 `lean-shared` clients (10 would have
+approached the 92% memory guard), idle wait `event`, 25,600 transitions per
+run, two warm-up rollouts omitted, profiling on. Other applications were
+running, including an Android emulator and a Godot export during the second
+campaign.
+
+| Component (median of runs) | SB3 | FastPPO |
+| --- | ---: | ---: |
+| PPO update per 2,048-transition rollout | 727 ms (6 runs) | 199 ms (9 runs) |
+| Rollout policy call per vector step | 2.38 ms | 1.74 ms |
+
+| Paired seed | SB3 transitions/s | FastPPO transitions/s | Gain |
+| --- | ---: | ---: | ---: |
+| 301 (campaign 1, with P-core pinning) | 570 | 699 | +22.7% |
+| 302 (campaign 1, with P-core pinning) | 508 | 687 | +35.0% |
+| 303 (campaign 1, with P-core pinning) | 551 | 582 | +5.8% |
+| 301 (campaign 2, shipped defaults) | 581 | 595 | +2.5% |
+| 302 (campaign 2, shipped defaults) | 598 | 685 | +14.5% |
+
+The median paired gain is **+15%**. Minecraft's share of each step (7.4 to
+10.1 ms of environment wait per vector step) varied more between runs than
+the trainer changes did, and was 0.5 ms higher on average in the FastPPO arm
+of each pair (range −0.2 to +1.6 ms). These runs cannot separate slow drift
+from a possible shared CPU/GPU power cost on this laptop. With the
+environment side held equal, the component savings predict about +24%.
+Learning guard: paired median success +2 pp.
+
+The same update took 54 to 69 ms in isolation and about 200 ms during
+training. With every CPU core busy, the laptop kept the GPU at 435 MHz
+(graphics) and 810 MHz (memory) instead of 990 and 6,001 MHz, and an
+isolated update slowed from 58 to 139 ms. Setting the NVIDIA power
+management mode to "Prefer maximum performance" for `python.exe` may recover
+part of this; it was not measured.
+
+**Trainer placement is off by default.** Pinning the trainer to all
+performance cores (CPUs 0 to 15) at above-normal priority slowed one
+otherwise-identical run from 551 to 455 transitions/s; its policy call got
+slower, not faster. Under load it shares hyper-threaded cores with Minecraft
+threads, whereas Windows can otherwise give it a free core. A dedicated
+physical core (trainer on CPUs 0 and 1, Minecraft on 2 to 31) did not beat
+the unpinned default (+7.9% and +2.3% against +2.5% and +14.5%). The option
+remains as `--cpu-affinity` and `--process-priority`.
+
+Two runs exposed a pre-existing instance problem. A client stopped with
+`quit` can exit while the integrated server is still saving, leaving the
+void world without `level.dat`. The next run then generates a normal world,
+and the first arena reset fails with `Exception while updating neighbours`.
+Instances `rl-3` and `rl-4` were regenerated; their damaged worlds are kept
+as `void-broken-*` next to `saves`.
+
+[Per-run results](trainer_acceleration/results.json).
+
 ## Artifacts
 
 - [Paired aggregate results](optimization_final.json) (inspect the sustained status).

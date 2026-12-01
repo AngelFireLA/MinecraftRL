@@ -247,6 +247,42 @@ class BenchmarkMatrixTest(unittest.TestCase):
             self.assertIn("Recommended maximum-throughput preset", summary)
             self.assertIn("n10-shared-cpu", summary.splitlines()[-2])
 
+    def test_labeled_runs_pair_with_baseline_label_on_same_backend(self) -> None:
+        self.assertEqual(DEFAULT_CONFIG["train_args"], [])
+        self.assertEqual(DEFAULT_CONFIG["label"], "")
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            common = {
+                "status": "ok",
+                "task": "bed_defense_break_v2",
+                "count": 8,
+                "device": "cpu",
+                "vec_env": "lean-shared",
+                "vector_step_p95_ms": 10.0,
+                "peak_rss_gib": 1.0,
+                "peak_system_memory_percent": 70.0,
+                "collect_fps": 200.0,
+            }
+            results = []
+            for seed in (1, 2, 3):
+                for label, fps, success in (("baseline", 100.0, 30.0), ("fast", 150.0, 29.0)):
+                    results.append(
+                        {
+                            **common,
+                            "run": f"{label}-{seed}",
+                            "label": label,
+                            "seed": seed,
+                            "end_to_end_fps": fps,
+                            "final_success_rate_100": success,
+                            "final_mastery_success_rate": success,
+                        }
+                    )
+            write_results(output, results)
+            summary = (output / "summary.txt").read_text(encoding="utf-8")
+            self.assertIn("n8-lean-shared-cpu-baseline (3 run(s))", summary)
+            self.assertIn("Learning guard n8-lean-shared-cpu-fast: pass", summary)
+            self.assertIn("paired median success delta=-1.0 pp", summary)
+
 
 if __name__ == "__main__":
     unittest.main()

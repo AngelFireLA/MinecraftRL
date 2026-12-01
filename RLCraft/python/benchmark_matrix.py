@@ -46,6 +46,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_memory_percent": 92.0,
     "trainer_cpus": [],
     "minecraft_cpus": [],
+    # Extra train.py arguments and a run-name label, for A/B comparisons of
+    # trainer options such as --update-device or --cpu-affinity.
+    "train_args": [],
+    "label": "",
 }
 
 
@@ -293,6 +297,9 @@ def run_configuration(
     run_name = f"n{count}-{vec_env}-{device}-seed{seed}"
     if config.get("idle_wait_mode", "off") != "off":
         run_name += "-idle-" + config["idle_wait_mode"]
+    label = str(config.get("label", ""))
+    if label:
+        run_name += "-" + label
     run_dir = output / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     profile_path = run_dir / "profile.jsonl"
@@ -327,6 +334,7 @@ def run_configuration(
         train_command.append("--profile-java-phases")
     if not config.get("profiling", True):
         train_command.remove("--profile")
+    train_command.extend(str(argument) for argument in config.get("train_args", []))
     manifest = {"config": config, "count": count, "backend": vec_env, "device": device,
                 "seed": seed, "command": train_command,
                 "versions": {name: importlib.metadata.version(name) for name in
@@ -419,6 +427,7 @@ def run_configuration(
 
     result: dict[str, Any] = {
         "run": run_name,
+        "label": label,
         "task": config["task"],
         "count": count,
         "vec_env": vec_env,
@@ -458,7 +467,7 @@ def write_results(
         writer.writerows(results)
 
     successful = [row for row in results if row["status"] == "ok"]
-    groups: dict[tuple[int, str, str, int], list[dict[str, Any]]] = {}
+    groups: dict[tuple[int, str, str, int, str], list[dict[str, Any]]] = {}
     heap_values = {int(row.get("heap_mb", 0)) for row in successful}
     multiple_heaps = len(heap_values) > 1
     for row in successful:
@@ -467,16 +476,20 @@ def write_results(
             str(row["vec_env"]),
             str(row["device"]),
             int(row.get("heap_mb", 0)),
+            str(row.get("label", "")),
         )
         groups.setdefault(key, []).append(row)
     aggregate = []
-    for (count, vec_env, device, heap_mb), rows in groups.items():
+    for (count, vec_env, device, heap_mb, label), rows in groups.items():
         name = f"n{count}-{vec_env}-{device}"
         if multiple_heaps:
             name += f"-heap{heap_mb}"
+        if label:
+            name += f"-{label}"
         aggregate.append(
             {
                 "name": name,
+                "label": label,
                 "count": count,
                 "vec_env": vec_env,
                 "device": device,
@@ -517,53 +530,34 @@ def write_results(
                 ),
             }
         )
-    aggregate_by_key = {
-        (
+    def group_key(row: dict[str, Any]) -> tuple[int, str, str, int, str]:
+        return (
             int(row["count"]),
             str(row["vec_env"]),
             str(row["device"]),
             int(row["heap_mb"]),
-        ): row
-        for row in aggregate
-    }
+            str(row.get("label", "")),
+        )
+
+    def reference_key(row: dict[str, Any]) -> tuple[int, str, str, int, str]:
+        # Labeled A/B runs compare with the "baseline" label on the same
+        # backend; unlabeled runs keep comparing with the shared backend.
+        count, vec_env, device, heap_mb, label = group_key(row)
+        if label:
+            return count, vec_env, device, heap_mb, "baseline"
+        return count, "shared", device, heap_mb, ""
+
     for row in aggregate:
         if row["task"] != "bed_defense_break_v2":
             row["learning_guard_pass"] = True
             continue
-        if row["vec_env"] == "shared":
+        if group_key(row) == reference_key(row):
             row["paired_success_delta_pp"] = 0.0
             row["paired_mastery_delta_pp"] = 0.0
             row["learning_guard_pass"] = True
             continue
-        baseline = aggregate_by_key.get(
-            (
-                int(row["count"]),
-                "shared",
-                str(row["device"]),
-                int(row["heap_mb"]),
-            )
-        )
-        candidate_runs = groups[
-            (
-                int(row["count"]),
-                str(row["vec_env"]),
-                str(row["device"]),
-                int(row["heap_mb"]),
-            )
-        ]
-        baseline_runs = (
-            groups.get(
-                (
-                    int(row["count"]),
-                    "shared",
-                    str(row["device"]),
-                    int(row["heap_mb"]),
-                ),
-                [],
-            )
-            if baseline is not None
-            else []
-        )
+        candidate_runs = groups[group_key(row)]
+        baseline_runs = groups.get(reference_key(row), [])
         baseline_by_seed = {int(item["seed"]): item for item in baseline_runs}
         paired = [
             (item, baseline_by_seed[int(item["seed"])])

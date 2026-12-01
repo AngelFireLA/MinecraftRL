@@ -74,6 +74,6 @@ In the Python terminal, from `RLCraft`:
 ..\.venv\Scripts\python.exe .\python\train.py --task bed_defense_break_v2 --num-envs 4
 ```
 
-The launcher starts one console per client. The trainer uses CPU and the lightweight shared-memory backend by default. Set `--vec-env shared` and launch clients with `-IdleWaitMode off` to select the benchmark reference configuration. The [benchmark report](../RLCraft/benchmarks/optimization_summary.md#repeat-the-paired-comparison) includes a supervised command for running both configurations across the same three seeds.
+The launcher starts one console per client. The trainer runs the policy on CPU with the lightweight shared-memory backend, and replays PPO updates as CUDA graphs on an NVIDIA GPU when one is available ([trainer acceleration](../RLCraft/README.md#trainer-acceleration)). Set `--vec-env shared` and launch clients with `-IdleWaitMode off` to select the benchmark reference configuration. The [benchmark report](../RLCraft/benchmarks/optimization_summary.md#repeat-the-paired-comparison) includes a supervised command for running both configurations across the same three seeds.
 
 For rendered evaluation, use a graphical Forge client with the mod loaded and a local world open, then run `evaluate.py` without `--fast`. The [mod reference](../RLCraft/README.md) documents the development client, TCP handshake, task contracts, and in-game controls.

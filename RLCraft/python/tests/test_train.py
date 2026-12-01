@@ -40,6 +40,17 @@ class VectorEnvironmentTest(unittest.TestCase):
             args = parse_args()
             self.assertEqual(args.vec_env, "lean-shared")
             self.assertEqual(args.device, "cpu")
+            self.assertEqual(args.update_device, "auto")
+            self.assertEqual(args.rollout_inference, "fast")
+            self.assertEqual(args.cpu_affinity, "none")
+            self.assertEqual(args.process_priority, "normal")
+
+    def test_training_cli_rejects_invalid_cpu_affinity(self) -> None:
+        with patch.object(
+            sys, "argv", ["train.py", "--task", "bed_defense_break_v2", "--cpu-affinity", "9-2"]
+        ), redirect_stdout(StringIO()), patch("sys.stderr", new=StringIO()):
+            with self.assertRaises(SystemExit):
+                parse_args()
 
     def test_auto_training_device_uses_measured_cpu_for_structured_mlps(self) -> None:
         self.assertEqual(resolve_training_device("auto"), "cpu")

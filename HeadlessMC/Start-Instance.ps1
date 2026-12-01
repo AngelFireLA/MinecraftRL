@@ -121,6 +121,9 @@ $gameJvmArgumentList = @(
     "-Xmx${HeapMb}m"
     "-XX:ActiveProcessorCount=$ActiveProcessorCount"
     '-Djava.awt.headless=true'
+    # Without a Windows console (Git Bash, CI, IDE tool shells), JLine's native
+    # terminal providers fail and HMC-Specifics aborts the launch.
+    '-Dhmc.jline.enabled=false'
     "-Dminecraftrl.idleWait=$IdleWaitMode"
     "-Dminecraftrl.instanceId=$($metadata.instance_id)"
     "-Dminecraftrl.port=$($metadata.port)"

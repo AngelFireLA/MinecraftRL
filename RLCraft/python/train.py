@@ -42,7 +42,14 @@ except ModuleNotFoundError as error:
 from minecraft_env import MinecraftEnv
 from batched_minecraft_vec_env import BatchedMinecraftVecEnv
 from seed_utils import evaluation_seed
-from sb3_algorithms import checkpoint_custom_objects, get_algorithm_class
+from sb3_algorithms import checkpoint_custom_objects, get_training_algorithm_class
+from cpu_topology import (
+    AFFINITY_CHOICES_HELP,
+    PRIORITIES,
+    apply_process_placement,
+    resolve_affinity,
+)
+from fast_ppo import ROLLOUT_INFERENCE_MODES, UPDATE_DEVICES
 from shared_memory_vec_env import SharedMemoryVecEnv
 from lean_shared_memory_vec_env import LeanSharedMemoryVecEnv
 from task_registry import get_task_preset, task_names
@@ -74,9 +81,10 @@ def resolve_training_device(requested_device: str) -> str:
     """Choose the measured fast device for the project's structured MLP policies.
 
     The 10-instance PvP A/B on the current target machine measured CPU at
-    roughly 413 end-to-end FPS and CUDA at 268 FPS. These policies use small
-    state-vector batches, so `auto` stays on CPU; CUDA remains an explicit A/B
-    option for future architectures and workloads.
+    roughly 413 end-to-end FPS and CUDA at 268 FPS when SB3 ran both rollouts
+    and updates on the device. Rollout inference uses one small batch per step,
+    so `auto` keeps the policy on CPU; `--update-device` separately moves the
+    PPO update to the GPU as CUDA graphs.
     """
     if requested_device == "auto":
         return "cpu"
@@ -1714,9 +1722,44 @@ def parse_args(default_task: str | None = None) -> argparse.Namespace:
         choices=("auto", "cpu", "cuda"),
         default="cpu",
         help=(
-            "SB3 policy and learner device (CPU is the measured default for the current "
-            "structured MLP workload; use cuda for an explicit comparison)"
+            "device of the SB3 policy used for rollouts (CPU is the measured default "
+            "for batch-of-N structured MLP inference); see --update-device for PPO updates"
         ),
+    )
+    parser.add_argument(
+        "--update-device",
+        choices=UPDATE_DEVICES,
+        default="auto",
+        help=(
+            "PPO update backend: auto/cuda replay the update as CUDA graphs on the GPU "
+            "(auto falls back to SB3's CPU update when unsupported); cpu keeps SB3's update"
+        ),
+    )
+    parser.add_argument(
+        "--rollout-inference",
+        choices=ROLLOUT_INFERENCE_MODES,
+        default="fast",
+        help=(
+            "fast samples categorical action heads without distribution objects "
+            "(bit-identical to SB3); sb3 uses the stock policy forward"
+        ),
+    )
+    # Placement is opt-in: pinning the trainer to the performance cores slowed
+    # 8-client training, and a dedicated core did not beat leaving Windows'
+    # scheduler free (see benchmarks/optimization_summary.md).
+    parser.add_argument(
+        "--cpu-affinity",
+        default="none",
+        help=(
+            f"trainer process CPUs: {AFFINITY_CHOICES_HELP}; auto pins to performance "
+            "cores on hybrid CPUs. Workers and Minecraft clients are not restricted"
+        ),
+    )
+    parser.add_argument(
+        "--process-priority",
+        choices=PRIORITIES,
+        default="normal",
+        help="trainer process priority",
     )
     parser.add_argument(
         "--torch-threads",
@@ -1801,6 +1844,11 @@ def parse_args(default_task: str | None = None) -> argparse.Namespace:
         parser.error("the requested instance port range must stay between 1 and 65535")
     if args.visualized and args.num_envs != 1:
         parser.error("--visualized is supported only with --num-envs 1")
+    if args.cpu_affinity.strip().lower() not in ("auto", "none"):
+        try:
+            resolve_affinity(args.cpu_affinity)
+        except ValueError as error:
+            parser.error(f"--cpu-affinity: {error}")
     return args
 
 
@@ -1822,7 +1870,11 @@ def main(default_task: str | None = None) -> None:
         f"(requested={args.device}; {device_reason})"
     )
     preset = get_task_preset(args.task)
-    algorithm_class = get_algorithm_class(preset.algorithm)
+    algorithm_class = get_training_algorithm_class(preset.algorithm)
+    acceleration_kwargs = {
+        "update_device": args.update_device,
+        "rollout_inference": args.rollout_inference,
+    }
     output_dir = args.output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1898,6 +1950,14 @@ def main(default_task: str | None = None) -> None:
             else SubprocVecEnv(environment_factories, start_method="spawn")
         )
     env = VecMonitor(vector_environment, filename=str(output_dir / "monitor.csv"))
+    # After the workers exist: Windows children inherit the affinity mask, and
+    # only the trainer's critical-path policy call should be confined.
+    placement = apply_process_placement(args.cpu_affinity, args.process_priority)
+    print(
+        f"Trainer placement: affinity={placement['cpu_affinity']}, "
+        f"priority={placement['priority']}",
+        flush=True,
+    )
 
     if args.resume is not None:
         resume_path = args.resume.resolve()
@@ -1909,6 +1969,7 @@ def main(default_task: str | None = None) -> None:
             custom_objects=checkpoint_custom_objects(
                 env.observation_space, env.action_space
             ),
+            **acceleration_kwargs,
         )
         if preset.task_id == "bridging":
             apply_bridging_resume_safety(model)
@@ -1936,6 +1997,7 @@ def main(default_task: str | None = None) -> None:
             seed=args.seed,
             device=resolved_device,
             tensorboard_log=None,
+            **acceleration_kwargs,
             **algorithm_kwargs,
         )
         if preset.task_id == "bed_defense_break_v2":
@@ -1945,6 +2007,25 @@ def main(default_task: str | None = None) -> None:
                 "camera zero-delta favored, attack=True favored"
             )
         reset_num_timesteps = True
+    acceleration = model.acceleration_summary()
+    print(
+        f"PPO acceleration: rollout inference={acceleration['rollout_inference']} "
+        f"({acceleration['rollout_inference_detail']}); "
+        f"update={acceleration['update_backend']} "
+        f"({acceleration['update_backend_detail']})",
+        flush=True,
+    )
+    run_metadata.update(
+        {
+            "requested_update_device": args.update_device,
+            "requested_rollout_inference": args.rollout_inference,
+            "acceleration": acceleration,
+            "trainer_placement": placement,
+        }
+    )
+    (output_dir / "run_metadata.json").write_text(
+        json.dumps(run_metadata, indent=2) + "\n", encoding="utf-8"
+    )
     initial_curriculum_stage = int(getattr(model, "curriculum_stage_index", 0))
     env.env_method("set_training_progress", model.num_timesteps)
     env.env_method("set_curriculum_stage", initial_curriculum_stage)

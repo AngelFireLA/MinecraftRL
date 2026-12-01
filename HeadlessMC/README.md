@@ -61,6 +61,12 @@ memory    show JVM heap statistics
 quit      shut down Minecraft cleanly
 ```
 
+Commands are read as plain lines from standard input
+(`-Dhmc.jline.enabled=false`). JLine's native terminal support aborted the
+launch whenever the client started without a Windows console, such as from
+Git Bash, an IDE, or an automated runner. Line editing is unavailable, but
+the commands above, including piped `quit`, work the same everywhere.
+
 Each game JVM starts with a 256 MiB heap and can grow to 1,024 MiB
 (`-Xms256m -Xmx1024m`). `-XX:ActiveProcessorCount=4` guides internal thread
 pool sizing. The launcher uses dummy assets by default. To change the heap
