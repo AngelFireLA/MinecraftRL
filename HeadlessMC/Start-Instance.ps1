@@ -97,6 +97,8 @@ if ($metadata.uuid -ne $expectedOfflineUuid) {
     )
 }
 
+[void](Repair-MissingWorld -InstanceDirectory $instanceDirectory -World $metadata.world)
+
 New-Item -ItemType Directory -Path (Split-Path -Parent $instanceModJar) -Force | Out-Null
 $copyMod = -not (Test-Path -LiteralPath $instanceModJar -PathType Leaf)
 if (-not $copyMod) {

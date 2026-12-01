@@ -195,7 +195,21 @@ val synchronizedBenchmarkSelfTest by tasks.registering(JavaExec::class) {
     mainClass.set("com.minecraftrl.benchmark.SynchronizedBenchmarkSelfTest")
 }
 
+val worldSaveGuardSelfTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("com.minecraftrl.world.WorldSaveGuardSelfTest")
+}
+
+val integratedServerShutdownSelfTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("com.minecraftrl.world.IntegratedServerShutdownSelfTest")
+}
+
 tasks.check {
+    dependsOn(worldSaveGuardSelfTest)
+    dependsOn(integratedServerShutdownSelfTest)
     dependsOn(wireMessageSelfTest)
     dependsOn(tickControllerSelfTest)
     dependsOn(runtimeConfigSelfTest)

@@ -146,6 +146,12 @@ def process_tree_rss(process: subprocess.Popen[Any]) -> int:
         return 0
 
 
+# The mod's shutdown hook exits the JVM only after the integrated server has saved,
+# waiting at most IntegratedServerShutdown.SAVE_TIMEOUT_MILLIS (20 s). Keep this longer
+# so a slow save finishes on its own instead of being killed mid-write.
+CLIENT_QUIT_TIMEOUT_SECONDS = 30.0
+
+
 def stop_clients(clients: list[tuple[subprocess.Popen[str], Any, Any]]) -> None:
     for process, _, _ in clients:
         if process.poll() is None and process.stdin is not None:
@@ -154,7 +160,7 @@ def stop_clients(clients: list[tuple[subprocess.Popen[str], Any, Any]]) -> None:
                 process.stdin.flush()
             except (BrokenPipeError, OSError):
                 pass
-    deadline = time.monotonic() + 30.0
+    deadline = time.monotonic() + CLIENT_QUIT_TIMEOUT_SECONDS
     for process, stdout, stderr in clients:
         remaining = max(0.0, deadline - time.monotonic())
         try:

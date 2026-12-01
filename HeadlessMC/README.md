@@ -123,6 +123,14 @@ existing save named by `minecraftrl.world` and emits `client_ready` once the
 world, player, and integrated server are available. Python waits for that
 message before resetting the environment.
 
+Before each launch, `Start-Instance.ps1` checks that save for `level.dat`,
+`level.dat_new`, or `level.dat_old`. If none of them exists, it moves the save
+to `instances/rl-N/<world>-broken-<timestamp>` for inspection and generates a
+fresh void world with `template/create_void_world.py`, using `python` from
+`PATH`. When at least one of those files exists, the mod restores `level.dat`
+from the newest complete copy and refuses to load anything other than a void
+world.
+
 For a two-client smoke test, start Python from `RLCraft`.
 
 ```powershell

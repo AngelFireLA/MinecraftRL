@@ -1,7 +1,9 @@
 package com.minecraftrl.mixin;
 
 import com.minecraftrl.tick.TickController;
+import com.minecraftrl.world.IntegratedServerShutdown;
 import net.minecraft.client.Minecraft;
+import net.minecraft.server.integrated.IntegratedServer;
 import org.lwjgl.opengl.Display;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -19,6 +21,21 @@ public abstract class MixinMinecraft {
         if (controller.getMode() != TickController.Mode.SYNC
                 || !controller.isRenderSuppressed()) {
             Display.update();
+        }
+    }
+
+    /**
+     * Vanilla's "Client Shutdown Thread" calls this and then lets the JVM halt. Stopping
+     * the server here on the hook thread races the server thread's own save, so the
+     * server thread is asked to stop and joined instead (see IntegratedServerShutdown).
+     */
+    @Inject(method = "stopIntegratedServer", at = @At("HEAD"), cancellable = true)
+    private static void minecraftRl$stopIntegratedServerOnItsOwnThread(CallbackInfo callback) {
+        Minecraft minecraft = Minecraft.getMinecraft();
+        IntegratedServer server = minecraft == null ? null : minecraft.getIntegratedServer();
+        if (server != null) {
+            callback.cancel();
+            IntegratedServerShutdown.runFromShutdownHook(server);
         }
     }
 
