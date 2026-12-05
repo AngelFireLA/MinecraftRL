@@ -1,3 +1,6 @@
+[![English](https://img.shields.io/badge/lang-English-blue)](README.md)
+[![Français](https://img.shields.io/badge/lang-Fran%C3%A7ais-lightgrey)](README.fr.md)
+
 # MinecraftRL
 
 MinecraftRL is a reinforcement learning environment for Minecraft Java Edition 1.8.9. A Python agent learns to aim, choose tools, bridge across the void, or break through a bed defense by controlling a real Forge client. Each action advances the integrated server by one tick before Python receives the next observation.
